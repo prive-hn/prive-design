@@ -11,9 +11,15 @@
 
 name: Agent Review
 
+# Disabled: manual dispatch only, and the job's pull_request condition makes a
+# dispatch a no-op. The OPENAI_API_KEY secret is rejected by OpenAI
+# (401 Incorrect API key), so both the reviewer call and the Codex fallback
+# fail and every PR got a red check. PRs are reviewed by the Codex GitHub
+# connector. To restore after the key is replaced, put back:
+#   pull_request:
+#     types: [opened, reopened, synchronize, ready_for_review]
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read

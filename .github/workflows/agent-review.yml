@@ -108,7 +108,7 @@ jobs:
           {os.environ.get('PR_BODY', '')[:500]}
 
           Diff:
-          {Path('/tmp/pr-diff-truncated.txt').read_text()[:30000]}
+          {Path('/tmp/pr-diff-truncated.txt').read_text(encoding='utf-8', errors='replace')[:30000]}
 
           Write a code review. Format:
           🔍 Code Review — Round N

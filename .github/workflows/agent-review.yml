@@ -77,54 +77,63 @@ jobs:
         id: agent_review
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ROUND: ${{ steps.context.outputs.round }}
         run: |
-          PR_NUMBER="${{ github.event.pull_request.number }}"
-          REPO="${{ github.repository }}"
-          PR_TITLE="${{ github.event.pull_request.title }}"
-          PR_BODY="${{ github.event.pull_request.body }}"
-          BASE_SHA="${{ github.event.pull_request.base.sha }}"
-          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
-          ROUND="${{ steps.context.outputs.round }}"
-
-          # Read the diff
-          DIFF=$(cat /tmp/pr-diff-truncated.txt | head -c 40000)
-
-          # Build the review prompt
-          cat > /tmp/review-prompt.json << 'PROMPT_EOF'
-          {
-            "model": "gpt-4o",
-            "messages": [
-              {
-                "role": "system",
-                "content": "You are a senior code reviewer. Respond with ONLY the review comment, no other text. Always prefix with 🔍."
-              },
-              {
-                "role": "user",
-                "content": "Review this PR diff.\n\nRepo: REPO_PLACEHOLDER\nPR #NUMBER_PLACEHOLDER: TITLE_PLACEHOLDER\nBase: BASE_PLACEHOLDER\nHead: HEAD_PLACEHOLDER\nRound: ROUND_PLACEHOLDER\n\nPR Description:\nBODY_PLACEHOLDER\n\nDiff:\nDIFF_PLACEHOLDER\n\nWrite a code review. Format:\n🔍 Code Review — Round N\n\n**Summary:** [assessment]\n\n**Critical Issues:** (must fix)\n- [ ] [issue with file:line]\n\n**Suggestions:** (nice to have)\n- [suggestion]\n\n**Positive:** [something done well]\n\n**Verdict:** ✅ Clean / ⚠️ Needs fixes / 🛑 Major issues\n\nKeep under 400 words. Be specific with file paths and line numbers."
-              }
-            ],
-            "max_tokens": 1000,
-            "temperature": 0.2
-          }
-          PROMPT_EOF
-
-          # Replace placeholders
-          python3 -c "
+          python3 <<'PY'
           import json
-          with open('/tmp/review-prompt.json') as f:
-            data = json.load(f)
-          data['messages'][1]['content'] = data['messages'][1]['content'] \
-            .replace('REPO_PLACEHOLDER', '$REPO') \
-            .replace('NUMBER_PLACEHOLDER', '$PR_NUMBER') \
-            .replace('TITLE_PLACEHOLDER', '''$(echo "$PR_TITLE" | head -c 200)''') \
-            .replace('BASE_PLACEHOLDER', '$BASE_SHA') \
-            .replace('HEAD_PLACEHOLDER', '$HEAD_SHA') \
-            .replace('ROUND_PLACEHOLDER', '$ROUND') \
-            .replace('BODY_PLACEHOLDER', '''$(echo "$PR_BODY" | head -c 500)''') \
-            .replace('DIFF_PLACEHOLDER', '''$(cat /tmp/pr-diff-truncated.txt | head -c 30000)''')
-          with open('/tmp/review-prompt-final.json', 'w') as f:
-            json.dump(data, f)
-          "
+          import os
+          from pathlib import Path
+
+          prompt = f"""Review this PR diff.
+
+          Repo: {os.environ['REPO']}
+          PR #{os.environ['PR_NUMBER']}: {os.environ['PR_TITLE'][:200]}
+          Base: {os.environ['BASE_SHA']}
+          Head: {os.environ['HEAD_SHA']}
+          Round: {os.environ['ROUND']}
+
+          PR Description:
+          {os.environ.get('PR_BODY', '')[:500]}
+
+          Diff:
+          {Path('/tmp/pr-diff-truncated.txt').read_text()[:30000]}
+
+          Write a code review. Format:
+          🔍 Code Review — Round N
+
+          **Summary:** [assessment]
+
+          **Critical Issues:** (must fix)
+          - [ ] [issue with file:line]
+
+          **Suggestions:** (nice to have)
+          - [suggestion]
+
+          **Positive:** [something done well]
+
+          **Verdict:** ✅ Clean / ⚠️ Needs fixes / 🛑 Major issues
+
+          Keep under 400 words. Be specific with file paths and line numbers."""
+          data = {
+              "model": "gpt-4o",
+              "messages": [
+                  {
+                      "role": "system",
+                      "content": "You are a senior code reviewer. Respond with ONLY the review comment, no other text. Always prefix with 🔍.",
+                  },
+                  {"role": "user", "content": prompt},
+              ],
+              "max_tokens": 1000,
+              "temperature": 0.2,
+          }
+          Path('/tmp/review-prompt-final.json').write_text(json.dumps(data))
+          PY
 
           # Call OpenAI
           RESPONSE=$(curl -s https://api.openai.com/v1/chat/completions \
@@ -143,12 +152,14 @@ jobs:
           " 2>/dev/null || echo "FAILED")
 
           if [ "$REVIEW" = "FAILED" ]; then
-            echo "agent_failed=true" >> $GITHUB_OUTPUT
+            echo "agent_failed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "review<<EOF" >> $GITHUB_OUTPUT
-            echo "$REVIEW" >> $GITHUB_OUTPUT
-            echo "EOF" >> $GITHUB_OUTPUT
-            echo "agent_failed=false" >> $GITHUB_OUTPUT
+            {
+              echo "review<<EOF"
+              echo "$REVIEW"
+              echo "EOF"
+              echo "agent_failed=false"
+            } >> "$GITHUB_OUTPUT"
           fi
 
       - name: Post agent review
